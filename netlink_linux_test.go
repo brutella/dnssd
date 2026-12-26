@@ -2,6 +2,7 @@ package dnssd
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -36,5 +37,25 @@ func TestLinkSubscribeAgainWhenUpdatesEnd(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatalf("subscription %d not made", i)
 		}
+	}
+}
+
+// Without netlink (a sandbox refusing the socket), the responder stops following links instead of
+// retrying and re-announcing without any network change.
+func TestLinkSubscribeStopsWhenRefused(t *testing.T) {
+	originalSubscribe, originalDelay := subscribeLinks, linkResubscribeDelay
+	t.Cleanup(func() { subscribeLinks, linkResubscribeDelay = originalSubscribe, originalDelay })
+	linkResubscribeDelay = time.Millisecond
+	calls := 0
+	subscribeLinks = func(chan<- netlink.LinkUpdate, <-chan struct{}, netlink.LinkSubscribeOptions) error {
+		calls++
+		return errors.New("refused")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	newResponder(newTestConn()).linkSubscribe(ctx)
+	if calls != 1 || ctx.Err() != nil {
+		t.Fatalf("%d subscriptions, context %v", calls, ctx.Err())
 	}
 }

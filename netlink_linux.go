@@ -22,19 +22,18 @@ var subscribeLinks = netlink.LinkSubscribeWithOptions
 // of link events, for instance): subscribe again after a delay, and re-announce, since changes
 // made meanwhile were missed.
 func (r *responder) linkSubscribe(ctx context.Context) {
-	for r.watchLinks(ctx) {
+	for resubscribed := false; r.watchLinks(ctx, resubscribed); resubscribed = true {
 		select {
 		case <-time.After(linkResubscribeDelay):
 		case <-ctx.Done():
 			return
 		}
-		r.announceAll()
 	}
 }
 
-// watchLinks re-announces the services on every link update, until ctx is done (false) or the
-// subscription ends (true).
-func (r *responder) watchLinks(ctx context.Context) bool {
+// watchLinks re-announces the services on every link update, until the subscription ends (true),
+// or ctx is done or subscribing fails (false).
+func (r *responder) watchLinks(ctx context.Context, resubscribed bool) bool {
 	done := make(chan struct{})
 	defer close(done)
 
@@ -44,7 +43,10 @@ func (r *responder) watchLinks(ctx context.Context) bool {
 	}}
 	if err := subscribeLinks(ch, done, options); err != nil {
 		log.Info.Println("link updates:", err)
-		return true
+		return false
+	}
+	if resubscribed {
+		r.announceAll()
 	}
 
 	log.Debug.Println("waiting for link updates...")
